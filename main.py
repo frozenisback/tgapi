@@ -235,6 +235,39 @@ def stop():
 
     return jsonify({'message': 'Stopped media', 'chatid': chatid})
 
+@app.route('/inv', methods=['GET'])
+def inv():
+    bot_param = request.args.get('bot')
+    if not bot_param:
+        return jsonify({'error': 'Missing bot parameter'}), 400
+
+    # Normalize the bot username if provided as a link or with an @
+    if re.match(r"https://t\.me/[\w_]+/?", bot_param):
+        bot_username = bot_param.split("https://t.me/")[1].strip("/")
+    elif bot_param.startswith("@"):
+        bot_username = bot_param[1:]
+    else:
+        bot_username = bot_param
+
+    # Target group: @rfsbhd (using username without the @ symbol)
+    group_username = "rfsbhd"
+
+    try:
+        # Ensure the clients are initialized
+        asyncio.run_coroutine_threadsafe(init_clients(), tgcalls_loop).result()
+
+        async def invite_and_promote():
+            # Invite the bot to the group
+            await assistant.add_chat_members(group_username, bot_username)
+            # Promote the bot using default settings (no extra permissions specified)
+            await assistant.promote_chat_member(group_username, bot_username)
+        asyncio.run_coroutine_threadsafe(invite_and_promote(), tgcalls_loop).result()
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+    return jsonify({'message': f"Bot @{bot_username} added to group @rfsbhd and promoted."})
+
+
 @app.route('/join', methods=['GET'])
 def join_endpoint():
     chat = request.args.get('chat')
