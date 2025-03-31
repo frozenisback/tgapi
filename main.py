@@ -1,56 +1,4 @@
-import asyncio
-import tempfile
-import aiohttp
-import requests
-import os
-import functools
-import threading
-import re
-from flask import Flask, request, jsonify
-from pyrogram import Client, filters
-from pyrogram.types import Message
-from pyrogram.handlers import MessageHandler  # For adding message handlers
-from pytgcalls import PyTgCalls
-from pytgcalls.types import MediaStream
-from pytgcalls import filters as pt_filters
-from pytgcalls.types import Update
-from pytgcalls.types.stream import StreamEnded  # <-- Added correct import
 
-# Initialize Flask app
-app = Flask(__name__)
-
-# Download API URL remains the same; it expects a YouTube URL as a parameter.
-DOWNLOAD_API_URL = "https://frozen-youtube-api-search-link-ksog.onrender.com/download?url="
-
-# Caching setup
-download_cache = {}
-
-# Global variables for the async clients (to be created in the dedicated loop)
-assistant = None
-py_tgcalls = None
-clients_initialized = False
-
-# Global variable to track frozen check loop status (fixes NameError)
-frozen_check_loop_started = False
-
-# Global dict to store status message IDs keyed by chat id.
-stream_status_messages = {}
-
-# Create a dedicated asyncio event loop for all async operations
-tgcalls_loop = asyncio.new_event_loop()
-
-def start_loop(loop):
-    asyncio.set_event_loop(loop)
-    loop.run_forever()
-
-# Start the dedicated loop in its own daemon thread
-tgcalls_thread = threading.Thread(target=start_loop, args=(tgcalls_loop,), daemon=True)
-tgcalls_thread.start()
-
-# Global list to hold pending update handlers.
-pending_update_handlers = []
-
-def delayed_on_update(filter_):
     """
     A decorator that defers registration of update handlers until py_tgcalls is ready.
     """
@@ -119,6 +67,14 @@ async def frozen_check_response_handler(client: Client, message: Message):
     if "frozen check successful ✨" in message.text:
         frozen_check_event.set()
 
+@functools.lru_cache(maxsize=100)
+def search_video(title):
+    """Searches for a video using the external API and caches the result."""
+    search_response = requests.get(f"https://odd-block-a945.tenopno.workers.dev/search?title={title}")
+    if search_response.status_code != 200:
+        return None
+    return search_response.json()
+
 async def download_audio(url):
     """Downloads the audio from a given URL and returns the file path."""
     if url in download_cache:
@@ -176,20 +132,24 @@ async def init_clients():
         tgcalls_loop.create_task(frozen_check_loop())
         frozen_check_loop_started = True
 
-# Modified /play endpoint that uses a direct YouTube URL.
 @app.route('/play', methods=['GET'])
 def play():
     chatid = request.args.get('chatid')
-    video_url = request.args.get('url')
-    if not chatid or not video_url:
-        return jsonify({'error': 'Missing chatid or url parameter'}), 400
+    title = request.args.get('title')
+    if not chatid or not title:
+        return jsonify({'error': 'Missing chatid or title parameter'}), 400
     try:
         chat_id = int(chatid)
     except ValueError:
         return jsonify({'error': 'Invalid chatid parameter'}), 400
 
-    # Use the provided direct URL. For title, we simply use the URL or a placeholder.
-    video_title = video_url
+    search_result = search_video(title)
+    if not search_result:
+        return jsonify({'error': 'Failed to search video'}), 500
+    video_url = search_result.get("link")
+    video_title = search_result.get("title")
+    if not video_url:
+        return jsonify({'error': 'No video found'}), 404
 
     try:
         asyncio.run_coroutine_threadsafe(init_clients(), tgcalls_loop).result()
@@ -253,6 +213,7 @@ def inv():
         return jsonify({'error': str(e)}), 500
 
     return jsonify({'message': f"Bot @{bot_username} added to group @rfsbhd and promoted."})
+
 
 @app.route('/join', methods=['GET'])
 def join_endpoint():
