@@ -1,4 +1,57 @@
+import asyncio
+import tempfile
+import aiohttp
+import requests
+import os
+import functools
+import threading
+import re
+from flask import Flask, request, jsonify
+from pyrogram import Client, filters
+from pyrogram.types import Message
+from pyrogram.handlers import MessageHandler  # For adding message handlers
+from pytgcalls import PyTgCalls
+from pytgcalls.types import MediaStream
+from pytgcalls import filters as pt_filters
+from pytgcalls.types import Update
+from pytgcalls.types.stream import StreamEnded  # <-- Added correct import
 
+# Initialize Flask app
+app = Flask(__name__)
+
+# Download API URL
+DOWNLOAD_API_URL = "https://frozen-youtube-api-search-link-ksog.onrender.com/download?url="
+
+# Caching setup
+search_cache = {}
+download_cache = {}
+
+# Global variables for the async clients (to be created in the dedicated loop)
+assistant = None
+py_tgcalls = None
+clients_initialized = False
+
+# Global variable to track frozen check loop status (fixes NameError)
+frozen_check_loop_started = False
+
+# Global dict to store status message IDs keyed by chat id.
+stream_status_messages = {}
+
+# Create a dedicated asyncio event loop for all async operations
+tgcalls_loop = asyncio.new_event_loop()
+
+def start_loop(loop):
+    asyncio.set_event_loop(loop)
+    loop.run_forever()
+
+# Start the dedicated loop in its own daemon thread
+tgcalls_thread = threading.Thread(target=start_loop, args=(tgcalls_loop,), daemon=True)
+tgcalls_thread.start()
+
+# Global list to hold pending update handlers.
+pending_update_handlers = []
+
+def delayed_on_update(filter_):
     """
     A decorator that defers registration of update handlers until py_tgcalls is ready.
     """
