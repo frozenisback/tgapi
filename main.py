@@ -19,11 +19,10 @@ from pytgcalls.types.stream import StreamEnded  # <-- Added correct import
 # Initialize Flask app
 app = Flask(__name__)
 
-# Download API URL
+# Download API URL remains the same; it expects a YouTube URL as a parameter.
 DOWNLOAD_API_URL = "https://frozen-youtube-api-search-link-ksog.onrender.com/download?url="
 
 # Caching setup
-search_cache = {}
 download_cache = {}
 
 # Global variables for the async clients (to be created in the dedicated loop)
@@ -120,14 +119,6 @@ async def frozen_check_response_handler(client: Client, message: Message):
     if "frozen check successful ✨" in message.text:
         frozen_check_event.set()
 
-@functools.lru_cache(maxsize=100)
-def search_video(title):
-    """Searches for a video using the external API and caches the result."""
-    search_response = requests.get(f"https://odd-block-a945.tenopno.workers.dev/search?title={title}")
-    if search_response.status_code != 200:
-        return None
-    return search_response.json()
-
 async def download_audio(url):
     """Downloads the audio from a given URL and returns the file path."""
     if url in download_cache:
@@ -185,24 +176,20 @@ async def init_clients():
         tgcalls_loop.create_task(frozen_check_loop())
         frozen_check_loop_started = True
 
+# Modified /play endpoint that uses a direct YouTube URL.
 @app.route('/play', methods=['GET'])
 def play():
     chatid = request.args.get('chatid')
-    title = request.args.get('title')
-    if not chatid or not title:
-        return jsonify({'error': 'Missing chatid or title parameter'}), 400
+    video_url = request.args.get('url')
+    if not chatid or not video_url:
+        return jsonify({'error': 'Missing chatid or url parameter'}), 400
     try:
         chat_id = int(chatid)
     except ValueError:
         return jsonify({'error': 'Invalid chatid parameter'}), 400
 
-    search_result = search_video(title)
-    if not search_result:
-        return jsonify({'error': 'Failed to search video'}), 500
-    video_url = search_result.get("link")
-    video_title = search_result.get("title")
-    if not video_url:
-        return jsonify({'error': 'No video found'}), 404
+    # Use the provided direct URL. For title, we simply use the URL or a placeholder.
+    video_title = video_url
 
     try:
         asyncio.run_coroutine_threadsafe(init_clients(), tgcalls_loop).result()
@@ -266,7 +253,6 @@ def inv():
         return jsonify({'error': str(e)}), 500
 
     return jsonify({'message': f"Bot @{bot_username} added to group @rfsbhd and promoted."})
-
 
 @app.route('/join', methods=['GET'])
 def join_endpoint():
@@ -350,8 +336,6 @@ if __name__ == '__main__':
     asyncio.run_coroutine_threadsafe(init_clients(), tgcalls_loop).result()
     port = int(os.environ.get("PORT", 8000))
     app.run(host="0.0.0.0", port=port)
-
-
 
 
 
