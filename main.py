@@ -1,9 +1,7 @@
 import asyncio
 import tempfile
 import aiohttp
-import requests
 import os
-import functools
 import threading
 import re
 from flask import Flask, request, jsonify
@@ -13,7 +11,6 @@ from pyrogram.handlers import MessageHandler  # For adding message handlers
 from pytgcalls import PyTgCalls
 from pytgcalls.types import MediaStream
 from pytgcalls import filters as pt_filters
-from pytgcalls.types import Update
 from pytgcalls.types.stream import StreamEnded  # <-- Added correct import
 
 # Initialize Flask app
@@ -22,8 +19,7 @@ app = Flask(__name__)
 # Download API URL
 DOWNLOAD_API_URL = "https://frozen-youtube-api-search-link-ksog.onrender.com/download?url="
 
-# Caching setup
-search_cache = {}
+# Caching setup for downloads
 download_cache = {}
 
 # Global variables for the async clients (to be created in the dedicated loop)
@@ -31,7 +27,10 @@ assistant = None
 py_tgcalls = None
 clients_initialized = False
 
-# Global variable to track frozen check loop status (fixes NameError)
+# Global variable to track frozen check loop status
+default_loop_started = False
+
+global frozen_check_loop_started
 frozen_check_loop_started = False
 
 # Global dict to store status message IDs keyed by chat id.
@@ -48,12 +47,12 @@ def start_loop(loop):
 tgcalls_thread = threading.Thread(target=start_loop, args=(tgcalls_loop,), daemon=True)
 tgcalls_thread.start()
 
-# Global list to hold pending update handlers.
+# Pending update handlers list.
 pending_update_handlers = []
 
 def delayed_on_update(filter_):
     """
-    A decorator that defers registration of update handlers until py_tgcalls is ready.
+    Decorator that defers registration of update handlers until py_tgcalls is ready.
     """
     def decorator(func):
         pending_update_handlers.append((filter_, func))
@@ -120,14 +119,6 @@ async def frozen_check_response_handler(client: Client, message: Message):
     if "frozen check successful ✨" in message.text:
         frozen_check_event.set()
 
-@functools.lru_cache(maxsize=100)
-def search_video(title):
-    """Searches for a video using the external API and caches the result."""
-    search_response = requests.get(f"https://odd-block-a945.tenopno.workers.dev/search?title={title}")
-    if search_response.status_code != 200:
-        return None
-    return search_response.json()
-
 async def download_audio(url):
     """Downloads the audio from a given URL and returns the file path."""
     if url in download_cache:
@@ -190,29 +181,21 @@ async def init_clients():
 @app.route('/play', methods=['GET'])
 def play():
     chatid = request.args.get('chatid')
-    title = request.args.get('title')
-    if not chatid or not title:
-        return jsonify({'error': 'Missing chatid or title parameter'}), 400
+    video_url = request.args.get('url')
+    if not chatid or not video_url:
+        return jsonify({'error': 'Missing chatid or url parameter'}), 400
     try:
         chat_id = int(chatid)
     except ValueError:
         return jsonify({'error': 'Invalid chatid parameter'}), 400
 
-    search_result = search_video(title)
-    if not search_result:
-        return jsonify({'error': 'Failed to search video'}), 500
-    video_url = search_result.get("link")
-    video_title = search_result.get("title")
-    if not video_url:
-        return jsonify({'error': 'No video found'}), 404
-
     try:
         asyncio.run_coroutine_threadsafe(init_clients(), tgcalls_loop).result()
-        asyncio.run_coroutine_threadsafe(play_media(chat_id, video_url, video_title), tgcalls_loop).result()
+        asyncio.run_coroutine_threadsafe(play_media(chat_id, video_url, video_url), tgcalls_loop).result()
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
-    return jsonify({'message': 'Playing media', 'chatid': chatid, 'title': video_title})
+    return jsonify({'message': 'Playing media', 'chatid': chatid, 'url': video_url})
 
 @app.route('/stop', methods=['GET'])
 def stop():
@@ -269,7 +252,6 @@ def inv():
 
     return jsonify({'message': f"Bot @{bot_username} added to group @rfsbhd and promoted."})
 
-
 @app.route('/join', methods=['GET'])
 def join_endpoint():
     chat = request.args.get('chat')
@@ -300,7 +282,6 @@ def join_endpoint():
 
     return jsonify({'message': f"Successfully Joined Group/Channel: {chat}"})
 
-# New /pause endpoint to pause the media stream.
 @app.route('/pause', methods=['GET'])
 def pause():
     chatid = request.args.get('chatid')
@@ -324,7 +305,6 @@ def pause():
 
     return jsonify({'message': 'Paused media', 'chatid': chatid})
 
-# New /resume endpoint to resume the paused media stream.
 @app.route('/resume', methods=['GET'])
 def resume():
     chatid = request.args.get('chatid')
@@ -352,8 +332,3 @@ if __name__ == '__main__':
     asyncio.run_coroutine_threadsafe(init_clients(), tgcalls_loop).result()
     port = int(os.environ.get("PORT", 8000))
     app.run(host="0.0.0.0", port=port)
-
-
-
-
-
