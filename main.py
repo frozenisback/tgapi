@@ -17,7 +17,7 @@ from pytgcalls.types.stream import StreamEnded  # <-- Added correct import
 app = Flask(__name__)
 
 # Download API URL
-DOWNLOAD_API_URL = "https://frozen-youtube-api-search-link-b89x.onrender.com/down?url="
+DOWNLOAD_API_URL = "https://frozen-youtube-api-search-link-b89x.onrender.com/download?url="
 
 # Caching setup for downloads
 download_cache = {}
