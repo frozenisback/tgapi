@@ -328,6 +328,18 @@ def resume():
 
     return jsonify({'message': 'Resumed media', 'chatid': chatid})
 
+@app.route('/cache', methods=['GET'])
+def cache_song():
+    url = request.args.get('url')
+    if not url:
+        return jsonify({'error': 'Missing url parameter'}), 400
+    try:
+        # Download and cache the audio file
+        file_path = asyncio.run_coroutine_threadsafe(download_audio(url), tgcalls_loop).result()
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+    return jsonify({'message': 'Song cached successfully', 'url': url})
+
 if __name__ == '__main__':
     asyncio.run_coroutine_threadsafe(init_clients(), tgcalls_loop).result()
     port = int(os.environ.get("PORT", 8000))
