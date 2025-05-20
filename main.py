@@ -17,7 +17,11 @@ from pytgcalls.types.stream import StreamEnded  # <-- Added correct import
 app = Flask(__name__)
 
 # Download API URL
-DOWNLOAD_API_URL = "https://polite-tilly-vibeshiftbotss-a46821c0.koyeb.app/download?url="
+DOWNLOAD_APIS = {
+    'default': os.environ.get('DOWNLOAD_API_URL', 'https://frozen-youtube-api-search-link-b89x.onrender.com/download?url='),
+    'secondary': os.environ.get('SECONDARY_DOWNLOAD_API_URL', 'https://polite-tilly-vibeshiftbotss-a46821c0.koyeb.app/download?url='),
+}
+
 
 # Caching setup for downloads
 download_cache = {}
@@ -119,21 +123,21 @@ async def frozen_check_response_handler(client: Client, message: Message):
     if "frozen check successful ✨" in message.text:
         frozen_check_event.set()
 
-async def download_audio(url):
-    """Downloads the audio from a given URL and returns the file path."""
-    if url in download_cache:
-        return download_cache[url]
+async def download_audio(url: str, api_base: str) -> str:
+    cache_key = f"{api_base}|{url}"
+    if cache_key in download_cache:
+        return download_cache[cache_key]
     try:
         temp_file = tempfile.NamedTemporaryFile(delete=False, suffix='.mp3')
         file_name = temp_file.name
-        download_url = f"{DOWNLOAD_API_URL}{url}"
-        timeout = aiohttp.ClientTimeout(total=90)  # Set timeout to 90 seconds
+        download_url = f"{api_base}{url}"
+        timeout = aiohttp.ClientTimeout(total=90)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.get(download_url) as response:
                 if response.status == 200:
                     with open(file_name, 'wb') as f:
                         f.write(await response.read())
-                    download_cache[url] = file_name
+                    download_cache[cache_key] = file_name
                     return file_name
                 else:
                     raise Exception(f"Failed to download audio. HTTP status: {response.status}")
@@ -141,9 +145,9 @@ async def download_audio(url):
         raise Exception(f"Error downloading audio: {e}")
 
 
-async def play_media(chat_id, video_url, title):
-    """Downloads and plays the media in the specified chat."""
-    media_path = await download_audio(video_url)
+async def play_media(chat_id: int, video_url: str, api_name: str):
+    api_base = DOWNLOAD_APIS.get(api_name, DOWNLOAD_APIS['default'])
+    media_path = await download_audio(video_url, api_base)
     await py_tgcalls.play(
         chat_id,
         MediaStream(
@@ -182,6 +186,7 @@ async def init_clients():
 def play():
     chatid = request.args.get('chatid')
     video_url = request.args.get('url')
+    api_name = request.args.get('api', 'default')
     if not chatid or not video_url:
         return jsonify({'error': 'Missing chatid or url parameter'}), 400
     try:
@@ -189,13 +194,16 @@ def play():
     except ValueError:
         return jsonify({'error': 'Invalid chatid parameter'}), 400
 
+    if api_name not in DOWNLOAD_APIS:
+        return jsonify({'error': f"Invalid api parameter. Choose from {list(DOWNLOAD_APIS.keys())}"}), 400
+
     try:
         asyncio.run_coroutine_threadsafe(init_clients(), tgcalls_loop).result()
-        asyncio.run_coroutine_threadsafe(play_media(chat_id, video_url, video_url), tgcalls_loop).result()
+        asyncio.run_coroutine_threadsafe(play_media(chat_id, video_url, api_name), tgcalls_loop).result()
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
-    return jsonify({'message': 'Playing media', 'chatid': chatid, 'url': video_url})
+    return jsonify({'message': 'Playing media', 'chatid': chatid, 'url': video_url, 'api': api_name})
 
 @app.route('/stop', methods=['GET'])
 def stop():
@@ -331,14 +339,17 @@ def resume():
 @app.route('/cache', methods=['GET'])
 def cache_song():
     url = request.args.get('url')
+    api_name = request.args.get('api', 'default')
     if not url:
         return jsonify({'error': 'Missing url parameter'}), 400
+    if api_name not in DOWNLOAD_APIS:
+        return jsonify({'error': f"Invalid api parameter. Choose from {list(DOWNLOAD_APIS.keys())}"}), 400
     try:
-        # Download and cache the audio file
-        file_path = asyncio.run_coroutine_threadsafe(download_audio(url), tgcalls_loop).result()
+        api_base = DOWNLOAD_APIS[api_name]
+        file_path = asyncio.run_coroutine_threadsafe(download_audio(url, api_base), tgcalls_loop).result()
     except Exception as e:
         return jsonify({'error': str(e)}), 500
-    return jsonify({'message': 'Song cached successfully', 'url': url})
+    return jsonify({'message': 'Song cached successfully', 'url': url, 'api': api_name})
 
 if __name__ == '__main__':
     asyncio.run_coroutine_threadsafe(init_clients(), tgcalls_loop).result()
