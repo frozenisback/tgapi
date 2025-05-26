@@ -86,7 +86,7 @@ async def restart_bot():
     """
     Triggers a bot restart by calling the new endpoint via GET method.
     """
-    RESTART_ENDPOINT = os.getenv("RESTART_ENDPOINT", "https://vcmusicuser-ttl8.onrender.com/rest1rt")
+    RESTART_ENDPOINT = os.getenv("RESTART_ENDPOINT", "https://vcmusicuser-ttl8.onrender.com/restart")
     try:
         async with aiohttp.ClientSession() as session:
             async with session.get(RESTART_ENDPOINT) as response:
